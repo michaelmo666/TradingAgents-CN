@@ -79,3 +79,46 @@ def test_disabled_monitor_returns_no_events():
     )
 
     assert engine.evaluate(config, _bars([2]), detected_at=datetime(2026, 6, 19)) == []
+
+
+
+def test_macd_cross_detects_golden_cross():
+    engine = WatchlistSignalRuleEngine()
+    config = WatchlistMonitorConfig(
+        user_id="user-1",
+        symbol="000001",
+        enabled_rules=["macd_cross"],
+        rule_params={"macd_cross": {"fast": 2, "slow": 4, "signal": 2}},
+    )
+
+    events = engine.evaluate(
+        config,
+        _bars([5, 5, 5, 5, 5, 5, 5, 6]),
+        detected_at=datetime(2026, 6, 19, 9, 40),
+    )
+
+    assert len(events) == 1
+    assert events[0].rule_code == "macd_cross_golden"
+    assert events[0].direction == SignalDirection.BULLISH
+    assert events[0].indicator_values["dif"] > events[0].indicator_values["dea"]
+
+
+def test_rsi_reversal_detects_oversold_rebound():
+    engine = WatchlistSignalRuleEngine()
+    config = WatchlistMonitorConfig(
+        user_id="user-1",
+        symbol="000001",
+        enabled_rules=["rsi_reversal"],
+        rule_params={"rsi_reversal": {"period": 3, "oversold": 40, "overbought": 60}},
+    )
+
+    events = engine.evaluate(
+        config,
+        _bars([10, 9, 8, 7, 8, 9]),
+        detected_at=datetime(2026, 6, 19, 9, 40),
+    )
+
+    assert len(events) == 1
+    assert events[0].rule_code == "rsi_oversold_rebound"
+    assert events[0].direction == SignalDirection.BULLISH
+    assert events[0].indicator_values["rsi"] > 40

@@ -37,6 +37,14 @@ class WatchlistSignalRuleEngine:
             cross = self._ma_cross(config, ordered, detected_at)
             if cross:
                 events.append(cross)
+        if "macd_cross" in enabled:
+            cross = self._macd_cross(config, ordered, detected_at)
+            if cross:
+                events.append(cross)
+        if "rsi_reversal" in enabled:
+            rsi_event = self._rsi_reversal(config, ordered, detected_at)
+            if rsi_event:
+                events.append(rsi_event)
         return events
 
     def _price_threshold(
@@ -126,6 +134,140 @@ class WatchlistSignalRuleEngine:
                 thresholds={"short_window": short_window, "long_window": long_window},
             )
         return None
+
+    def _macd_cross(
+        self,
+        config: WatchlistMonitorConfig,
+        bars: List[IntradayBar],
+        detected_at: datetime,
+    ) -> SignalEvent | None:
+        params = dict(config.rule_params.get("macd_cross") or {})
+        fast = int(params.get("fast", 12))
+        slow = int(params.get("slow", 26))
+        signal = int(params.get("signal", 9))
+        minimum_bars = max(slow + signal, 4)
+        if fast <= 0 or slow <= 0 or signal <= 0 or fast >= slow:
+            return None
+        if len(bars) < minimum_bars:
+            return None
+
+        closes = [bar.close for bar in bars]
+        dif, dea = self._macd_lines(closes, fast=fast, slow=slow, signal=signal)
+        prev_dif, curr_dif = dif[-2], dif[-1]
+        prev_dea, curr_dea = dea[-2], dea[-1]
+        latest = bars[-1]
+
+        if prev_dif <= prev_dea and curr_dif > curr_dea:
+            return self._event(
+                config,
+                latest,
+                detected_at,
+                rule_code="macd_cross_golden",
+                direction=SignalDirection.BULLISH,
+                strength=SignalStrength.MEDIUM,
+                reason="MACD DIF crossed above DEA",
+                indicator_values={"dif": round(curr_dif, 6), "dea": round(curr_dea, 6)},
+                thresholds={"fast": fast, "slow": slow, "signal": signal},
+            )
+        if prev_dif >= prev_dea and curr_dif < curr_dea:
+            return self._event(
+                config,
+                latest,
+                detected_at,
+                rule_code="macd_cross_dead",
+                direction=SignalDirection.BEARISH,
+                strength=SignalStrength.MEDIUM,
+                reason="MACD DIF crossed below DEA",
+                indicator_values={"dif": round(curr_dif, 6), "dea": round(curr_dea, 6)},
+                thresholds={"fast": fast, "slow": slow, "signal": signal},
+            )
+        return None
+
+    def _rsi_reversal(
+        self,
+        config: WatchlistMonitorConfig,
+        bars: List[IntradayBar],
+        detected_at: datetime,
+    ) -> SignalEvent | None:
+        params = dict(config.rule_params.get("rsi_reversal") or {})
+        period = int(params.get("period", 14))
+        oversold = float(params.get("oversold", 30))
+        overbought = float(params.get("overbought", 70))
+        if period <= 1 or len(bars) < period + 2:
+            return None
+
+        closes = [bar.close for bar in bars]
+        rsi_values = self._rsi_values(closes, period=period)
+        prev_rsi, curr_rsi = rsi_values[-2], rsi_values[-1]
+        latest = bars[-1]
+
+        if prev_rsi <= oversold and curr_rsi > oversold:
+            return self._event(
+                config,
+                latest,
+                detected_at,
+                rule_code="rsi_oversold_rebound",
+                direction=SignalDirection.BULLISH,
+                strength=SignalStrength.MEDIUM,
+                reason=f"RSI rebounded above oversold threshold {oversold}",
+                indicator_values={"rsi": round(curr_rsi, 6), "previous_rsi": round(prev_rsi, 6)},
+                thresholds={"period": period, "oversold": oversold, "overbought": overbought},
+            )
+        if prev_rsi >= overbought and curr_rsi < overbought:
+            return self._event(
+                config,
+                latest,
+                detected_at,
+                rule_code="rsi_overbought_fall",
+                direction=SignalDirection.BEARISH,
+                strength=SignalStrength.MEDIUM,
+                reason=f"RSI fell below overbought threshold {overbought}",
+                indicator_values={"rsi": round(curr_rsi, 6), "previous_rsi": round(prev_rsi, 6)},
+                thresholds={"period": period, "oversold": oversold, "overbought": overbought},
+            )
+        return None
+
+    def _macd_lines(
+        self, closes: List[float], *, fast: int, slow: int, signal: int
+    ) -> tuple[List[float], List[float]]:
+        ema_fast = self._ema_values(closes, fast)
+        ema_slow = self._ema_values(closes, slow)
+        dif = [fast_val - slow_val for fast_val, slow_val in zip(ema_fast, ema_slow)]
+        dea = self._ema_values(dif, signal)
+        return dif, dea
+
+    def _ema_values(self, values: List[float], period: int) -> List[float]:
+        alpha = 2 / (period + 1)
+        output = [float(values[0])]
+        for value in values[1:]:
+            output.append(alpha * float(value) + (1 - alpha) * output[-1])
+        return output
+
+    def _rsi_values(self, closes: List[float], *, period: int) -> List[float]:
+        values: List[float] = []
+        for index in range(len(closes)):
+            if index == 0:
+                values.append(50.0)
+                continue
+            start = max(1, index - period + 1)
+            gains = []
+            losses = []
+            for pos in range(start, index + 1):
+                delta = closes[pos] - closes[pos - 1]
+                if delta > 0:
+                    gains.append(delta)
+                    losses.append(0.0)
+                else:
+                    gains.append(0.0)
+                    losses.append(abs(delta))
+            avg_gain = self._mean(gains) if gains else 0.0
+            avg_loss = self._mean(losses) if losses else 0.0
+            if avg_loss == 0:
+                values.append(100.0 if avg_gain > 0 else 50.0)
+            else:
+                rs = avg_gain / avg_loss
+                values.append(100 - (100 / (1 + rs)))
+        return values
 
     def _event(
         self,
