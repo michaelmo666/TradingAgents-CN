@@ -16,6 +16,10 @@ from app.services.watchlist_signal_repository import (
     get_watchlist_signal_repository,
 )
 from app.services.watchlist_signal_rules import WatchlistSignalRuleEngine
+from app.services.intraday_bar_repository import (
+    IntradayBarRepository,
+    get_intraday_bar_repository,
+)
 from app.utils.timezone import now_tz
 
 _STRENGTH_RANK = {
@@ -31,9 +35,11 @@ class WatchlistMonitorService:
         *,
         rule_engine: Optional[WatchlistSignalRuleEngine] = None,
         repository: Optional[WatchlistSignalRepository] = None,
+        bar_repository: Optional[IntradayBarRepository] = None,
     ) -> None:
         self.rule_engine = rule_engine or WatchlistSignalRuleEngine()
         self.repository = repository or get_watchlist_signal_repository()
+        self.bar_repository = bar_repository or get_intraday_bar_repository()
 
     async def evaluate_and_persist(
         self,
@@ -43,7 +49,9 @@ class WatchlistMonitorService:
         detected_at: Optional[datetime] = None,
     ) -> dict:
         detected = detected_at or now_tz()
-        events = self.rule_engine.evaluate(config, bars, detected_at=detected)
+        bar_items = list(bars)
+        await self.bar_repository.upsert_bars(bar_items)
+        events = self.rule_engine.evaluate(config, bar_items, detected_at=detected)
         events = self._filter_by_strength(events, config.minimum_strength)
         inserted_ids = await self.repository.persist_new_events(
             events,

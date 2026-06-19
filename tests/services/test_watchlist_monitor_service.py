@@ -22,6 +22,15 @@ class _Repository:
         return [f"event-{index + 1}" for index, _ in enumerate(events)]
 
 
+class _BarRepository:
+    def __init__(self):
+        self.bars = []
+
+    async def upsert_bars(self, bars):
+        self.bars = list(bars)
+        return len(self.bars)
+
+
 def _bars(closes):
     start = datetime(2026, 6, 19, 9, 30)
     return [
@@ -44,6 +53,7 @@ def test_evaluate_and_persist_saves_rule_events_with_config_cooldown():
         service = WatchlistMonitorService(
             rule_engine=WatchlistSignalRuleEngine(),
             repository=repository,
+            bar_repository=_BarRepository(),
         )
         config = WatchlistMonitorConfig(
             user_id="user-1",
@@ -70,7 +80,9 @@ def test_evaluate_and_persist_saves_rule_events_with_config_cooldown():
 def test_evaluate_and_persist_filters_below_minimum_strength():
     async def _run():
         repository = _Repository()
-        service = WatchlistMonitorService(repository=repository)
+        service = WatchlistMonitorService(
+            repository=repository, bar_repository=_BarRepository()
+        )
         config = WatchlistMonitorConfig(
             user_id="user-1",
             symbol="000001",
