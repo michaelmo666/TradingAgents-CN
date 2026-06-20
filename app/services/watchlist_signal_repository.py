@@ -9,7 +9,7 @@ from typing import Any, List, Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.database import get_mongo_db
-from app.models.intraday_monitor import SignalEvent
+from app.models.intraday_monitor import IntradayInterval, SignalEvent
 
 logger = logging.getLogger("webapi.watchlist_monitor")
 
@@ -133,6 +133,7 @@ class WatchlistSignalRepository:
         user_id: str,
         symbol: Optional[str] = None,
         market: Optional[str] = None,
+        interval: Optional[IntradayInterval] = None,
         limit: int = 100,
     ) -> List[dict]:
         query: dict[str, Any] = {"user_id": user_id}
@@ -140,6 +141,8 @@ class WatchlistSignalRepository:
             query["symbol"] = symbol
         if market:
             query["market"] = market
+        if interval:
+            query["interval"] = interval.value
         cursor = self.collection().find(query).sort("detected_at", -1).limit(limit)
         documents = await cursor.to_list(length=limit)
         return [self._normalize(document) for document in documents]

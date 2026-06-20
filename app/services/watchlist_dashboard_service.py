@@ -110,7 +110,11 @@ class WatchlistDashboardService:
         bar_models = [IntradayBar.model_validate(item) for item in bars]
         indicators = self.rule_engine.build_indicator_series(config, bar_models)
         signals = await self.signal_repository.list_events(
-            user_id=user_id, symbol=symbol, market=market, limit=100
+            user_id=user_id,
+            symbol=symbol,
+            market=market,
+            interval=interval,
+            limit=100,
         )
         return {
             "config": config_document,
