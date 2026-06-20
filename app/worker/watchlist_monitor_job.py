@@ -38,8 +38,7 @@ class WatchlistMonitorJob:
 
     async def run_once(self, *, current_time: Optional[datetime] = None, force: bool = False) -> dict:
         now = current_time or now_tz()
-        if not force and not is_strict_trading_time(now):
-            return {"status": "skipped", "reason": "outside_trading_hours"}
+        strict_session = is_strict_trading_time(now)
         configs = [
             WatchlistMonitorConfig.model_validate(item)
             for item in await self.config_repository.list_enabled_configs(limit=1000)
@@ -48,18 +47,36 @@ class WatchlistMonitorJob:
         if not symbols:
             return {"status": "completed", "symbols": 0, "completed_bars": 0}
 
-        quotes = await self.get_db()["market_quotes"].find(
-            {"code": {"$in": symbols}},
-            {"_id": 0, "code": 1, "close": 1, "vol": 1, "volume": 1, "amount": 1, "updated_at": 1, "source": 1},
-        ).to_list(length=len(symbols))
-        quote_map = {str(item.get("code")): item for item in quotes}
-        completed = {}
-        for symbol in symbols:
-            quote = quote_map.get(symbol)
-            if quote and quote.get("close") is not None and not self._is_stale(quote, now):
-                bar = self._consume_quote(symbol, quote, now)
-                if bar:
-                    completed[symbol] = bar
+        completed: Dict[str, IntradayBar] = {}
+        if strict_session or force:
+            quotes = await self.get_db()["market_quotes"].find(
+                {"code": {"$in": symbols}},
+                {
+                    "_id": 0,
+                    "code": 1,
+                    "close": 1,
+                    "vol": 1,
+                    "volume": 1,
+                    "amount": 1,
+                    "updated_at": 1,
+                    "source": 1,
+                },
+            ).to_list(length=len(symbols))
+            quote_map = {str(item.get("code")): item for item in quotes}
+            for symbol in symbols:
+                quote = quote_map.get(symbol)
+                if quote and quote.get("close") is not None and not self._is_stale(quote, now):
+                    bar = self._consume_quote(symbol, quote, now)
+                    if bar:
+                        completed[symbol] = bar
+        for symbol, bar in self._flush_incomplete_states(
+            symbols,
+            current_time=now,
+            force=force,
+        ).items():
+            completed.setdefault(symbol, bar)
+        if not strict_session and not force and not completed:
+            return {"status": "skipped", "reason": "outside_trading_hours"}
 
         by_symbol: Dict[str, List[WatchlistMonitorConfig]] = defaultdict(list)
         for config in configs:
@@ -98,6 +115,56 @@ class WatchlistMonitorJob:
             "completed_bars": len(completed),
             "evaluated": evaluated,
         }
+
+    def _flush_incomplete_states(
+        self,
+        symbols: Iterable[str],
+        *,
+        current_time: datetime,
+        maximum_idle_seconds: int = 120,
+        force: bool = False,
+    ) -> Dict[str, IntradayBar]:
+        completed: Dict[str, IntradayBar] = {}
+        for symbol in symbols:
+            current = self._states.get(symbol)
+            if current is None or current.is_complete:
+                continue
+            if self._should_flush_state(
+                current,
+                current_time=current_time,
+                maximum_idle_seconds=maximum_idle_seconds,
+                force=force,
+            ):
+                current.is_complete = True
+                completed[symbol] = current
+                self._states.pop(symbol, None)
+        return completed
+
+    @staticmethod
+    def _should_flush_state(
+        current: IntradayBar,
+        *,
+        current_time: datetime,
+        maximum_idle_seconds: int = 120,
+        force: bool = False,
+    ) -> bool:
+        normalized_current = ensure_timezone(current_time)
+        current_bar_time = ensure_timezone(current.bar_time)
+        if normalized_current is None or current_bar_time is None:
+            return force
+        if force:
+            return True
+        if not is_strict_trading_time(normalized_current):
+            return True
+        idle_reference = (
+            ensure_timezone(current.source_timestamp)
+            or ensure_timezone(current.received_at)
+            or current_bar_time
+        )
+        return (
+            normalized_current > current_bar_time
+            and (normalized_current - idle_reference).total_seconds() > maximum_idle_seconds
+        )
 
     @staticmethod
     def _is_stale(quote: dict, current_time: datetime, maximum_delay_seconds: int = 120) -> bool:
@@ -149,10 +216,13 @@ class WatchlistMonitorJob:
 
     @staticmethod
     def _new_bar(symbol, quote, minute, price, volume, amount, received_at):
+        source_time = quote.get("updated_at")
+        if not isinstance(source_time, datetime):
+            source_time = minute
         return IntradayBar(
             symbol=symbol, bar_time=minute, open=price, high=price, low=price, close=price,
             volume=volume, amount=amount, source=quote.get("source") or "market_quotes",
-            source_timestamp=minute, received_at=received_at, is_complete=False,
+            source_timestamp=source_time, received_at=received_at, is_complete=False,
         )
 
     @staticmethod
