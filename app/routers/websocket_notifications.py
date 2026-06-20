@@ -10,6 +10,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, HTTPExcept
 from datetime import datetime
 
 from app.services.auth_service import AuthService
+from app.services.user_service import user_service
 
 router = APIRouter()
 logger = logging.getLogger("webapi.websocket")
@@ -227,7 +228,11 @@ async def websocket_task_progress_endpoint(
         await websocket.close(code=1008, reason="Unauthorized")
         return
     
-    user_id = "admin"
+    user = await user_service.get_user_by_username(token_data.sub)
+    if not user or not user.is_active:
+        await websocket.close(code=1008, reason="User not found or inactive")
+        return
+    user_id = str(user.id)
     channel = f"task_progress:{task_id}"
     
     # 连接 WebSocket
@@ -284,6 +289,13 @@ async def send_notification_via_websocket(user_id: str, notification: dict):
     await manager.send_personal_message(message, user_id)
 
 
+async def send_watchlist_update_via_websocket(user_id: str, payload: dict):
+    """Push an intraday bar/signal delta to all sessions of one user."""
+    await manager.send_personal_message(
+        {"type": "watchlist_update", "data": payload}, user_id
+    )
+
+
 async def send_task_progress_via_websocket(task_id: str, progress_data: dict):
     """
     通过 WebSocket 发送任务进度
@@ -301,4 +313,3 @@ async def send_task_progress_via_websocket(task_id: str, progress_data: dict):
     }
     # 广播给所有连接（生产环境应该只发给任务所属用户）
     await manager.broadcast(message)
-

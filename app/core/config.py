@@ -213,6 +213,8 @@ class Settings(BaseSettings):
         default=360,
         description="实时行情采集间隔（秒）。默认360秒（6分钟），免费用户建议>=300秒，付费用户可设置5-60秒"
     )
+    WATCHLIST_MONITOR_ENABLED: bool = Field(default=True)
+    WATCHLIST_MONITOR_INTERVAL_SECONDS: int = Field(default=30, ge=10, le=300)
     # 休市期/启动兜底补数（填充上一笔快照）
     QUOTES_BACKFILL_ON_STARTUP: bool = Field(default=True)
     QUOTES_BACKFILL_ON_OFFHOURS: bool = Field(default=True)
