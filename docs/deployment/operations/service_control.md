@@ -28,7 +28,9 @@ python -m app
 |--------|--------|------|
 | `SYNC_STOCK_BASICS_ENABLED` | `true` | 股票基础信息同步 |
 | `QUOTES_INGEST_ENABLED` | `true` | 实时行情入库任务 |
-| `QUOTES_INGEST_INTERVAL_SECONDS` | `30` | 行情入库间隔（秒） |
+| `QUOTES_INGEST_INTERVAL_SECONDS` | `360` | 行情入库间隔（秒） |
+| `WATCHLIST_MONITOR_ENABLED` | `true` | 自选股日内监控轮询任务 |
+| `WATCHLIST_MONITOR_INTERVAL_SECONDS` | `30` | 自选股监控轮询间隔（秒） |
 
 ### 📈 Tushare 数据服务
 
@@ -94,6 +96,7 @@ python -m app
 # 只启用基础服务
 SYNC_STOCK_BASICS_ENABLED=true
 QUOTES_INGEST_ENABLED=false
+WATCHLIST_MONITOR_ENABLED=false
 
 # 禁用所有数据源同步
 TUSHARE_UNIFIED_ENABLED=false
@@ -107,6 +110,7 @@ BAOSTOCK_UNIFIED_ENABLED=false
 # 启用所有服务（默认配置）
 SYNC_STOCK_BASICS_ENABLED=true
 QUOTES_INGEST_ENABLED=true
+WATCHLIST_MONITOR_ENABLED=true
 TUSHARE_UNIFIED_ENABLED=true
 AKSHARE_UNIFIED_ENABLED=true
 BAOSTOCK_UNIFIED_ENABLED=true
@@ -126,6 +130,7 @@ BAOSTOCK_UNIFIED_ENABLED=false
 ```env
 # 禁用高频任务，只保留每日任务
 QUOTES_INGEST_ENABLED=false
+WATCHLIST_MONITOR_ENABLED=false
 TUSHARE_QUOTES_SYNC_ENABLED=false
 AKSHARE_QUOTES_SYNC_ENABLED=false
 BAOSTOCK_QUOTES_SYNC_ENABLED=false
@@ -157,6 +162,7 @@ GET http://localhost:8000/api/health
 
 1. **重启生效**: 修改配置后必须重启应用才能生效
 2. **依赖关系**: 某些服务之间有依赖关系，建议保持基础服务启用
+   `WATCHLIST_MONITOR_ENABLED` 依赖 `QUOTES_INGEST_ENABLED` 持续刷新 `market_quotes`
 3. **资源消耗**: 启用的服务越多，系统资源消耗越大
 4. **API限制**: 注意各数据源的API调用限制，避免超限
 5. **时区设置**: 确保 `TIMEZONE` 设置正确，影响定时任务执行时间
