@@ -104,6 +104,15 @@ class WatchlistMonitorConfigRepository:
         )
         return result.modified_count > 0
 
+    async def list_enabled_configs(self, *, limit: int = 1000) -> List[dict]:
+        cursor = (
+            self.collection()
+            .find({"monitor_enabled": True})
+            .sort([("user_id", 1), ("symbol", 1)])
+            .limit(limit)
+        )
+        return [self._normalize(item) for item in await cursor.to_list(length=limit)]
+
     def _normalize(self, document: dict) -> dict:
         item = dict(document)
         if "_id" in item:

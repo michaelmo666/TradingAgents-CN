@@ -68,6 +68,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from app.services.quotes_ingestion_service import QuotesIngestionService
+from app.worker.watchlist_monitor_job import run_watchlist_monitor_job
 from app.routers import paper as paper_router
 
 
@@ -330,6 +331,19 @@ async def lifespan(app: FastAPI):
                 name="实时行情入库服务"
             )
             logger.info(f"⏱ 实时行情入库任务已启动: 每 {settings.QUOTES_INGEST_INTERVAL_SECONDS}s")
+
+        if settings.WATCHLIST_MONITOR_ENABLED:
+            scheduler.add_job(
+                run_watchlist_monitor_job,
+                IntervalTrigger(seconds=settings.WATCHLIST_MONITOR_INTERVAL_SECONDS, timezone=settings.TIMEZONE),
+                id="watchlist_intraday_monitor",
+                name="自选股日内监控",
+                max_instances=1,
+                coalesce=True,
+            )
+            logger.info(
+                f"Watchlist intraday monitor scheduled every {settings.WATCHLIST_MONITOR_INTERVAL_SECONDS}s"
+            )
 
         # Tushare统一数据同步任务配置
         logger.info("🔄 配置Tushare统一数据同步任务...")
