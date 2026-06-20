@@ -16,10 +16,13 @@ class _Repository:
         self.events = None
         self.cooldown_minutes = None
 
-    async def persist_new_events(self, events, *, cooldown_minutes):
+    async def persist_new_event_records(self, events, *, cooldown_minutes):
         self.events = events
         self.cooldown_minutes = cooldown_minutes
-        return [f"event-{index + 1}" for index, _ in enumerate(events)]
+        return [
+            {"id": f"event-{index + 1}", "event": event}
+            for index, event in enumerate(events)
+        ]
 
 
 class _BarRepository:
@@ -37,6 +40,15 @@ class _Publisher:
 
     async def __call__(self, user_id, payload):
         self.messages.append((user_id, payload))
+
+
+class _Notifier:
+    def __init__(self):
+        self.notifications = []
+
+    async def __call__(self, payload):
+        self.notifications.append(payload)
+        return "notification-1"
 
 
 def _bars(closes):
@@ -59,11 +71,13 @@ def test_evaluate_and_persist_saves_rule_events_with_config_cooldown():
     async def _run():
         repository = _Repository()
         publisher = _Publisher()
+        notifier = _Notifier()
         service = WatchlistMonitorService(
             rule_engine=WatchlistSignalRuleEngine(),
             repository=repository,
             bar_repository=_BarRepository(),
             publisher=publisher,
+            notifier=notifier,
         )
         config = WatchlistMonitorConfig(
             user_id="user-1",
@@ -85,6 +99,8 @@ def test_evaluate_and_persist_saves_rule_events_with_config_cooldown():
         assert repository.events[0].rule_code == "price_high"
         assert publisher.messages[0][0] == "user-1"
         assert publisher.messages[0][1]["bar"]["close"] == 11.2
+        assert notifier.notifications[0].metadata["signal_id"] == "event-1"
+        assert notifier.notifications[0].link == "/monitor-dashboard"
 
     asyncio.run(_run())
 
@@ -96,6 +112,7 @@ def test_evaluate_and_persist_filters_below_minimum_strength():
             repository=repository,
             bar_repository=_BarRepository(),
             publisher=_Publisher(),
+            notifier=_Notifier(),
         )
         config = WatchlistMonitorConfig(
             user_id="user-1",

@@ -12,6 +12,7 @@ from app.models.intraday_monitor import (
     SignalStrength,
     WatchlistMonitorConfig,
 )
+from app.models.notification import NotificationCreate
 from app.services.watchlist_signal_repository import (
     WatchlistSignalRepository,
     get_watchlist_signal_repository,
@@ -38,6 +39,12 @@ async def _publish_watchlist_update(user_id: str, payload: dict) -> None:
     await send_watchlist_update_via_websocket(user_id, payload)
 
 
+async def _create_signal_notification(payload: NotificationCreate) -> str:
+    from app.services.notifications_service import get_notifications_service
+
+    return await get_notifications_service().create_and_publish(payload)
+
+
 class WatchlistMonitorService:
     def __init__(
         self,
@@ -46,11 +53,13 @@ class WatchlistMonitorService:
         repository: Optional[WatchlistSignalRepository] = None,
         bar_repository: Optional[IntradayBarRepository] = None,
         publisher: Optional[Callable[[str, dict], Awaitable[None]]] = None,
+        notifier: Optional[Callable[[NotificationCreate], Awaitable[str]]] = None,
     ) -> None:
         self.rule_engine = rule_engine or WatchlistSignalRuleEngine()
         self.repository = repository or get_watchlist_signal_repository()
         self.bar_repository = bar_repository or get_intraday_bar_repository()
         self.publisher = publisher or _publish_watchlist_update
+        self.notifier = notifier or _create_signal_notification
 
     async def evaluate_and_persist(
         self,
@@ -64,10 +73,46 @@ class WatchlistMonitorService:
         await self.bar_repository.upsert_bars(bar_items)
         events = self.rule_engine.evaluate(config, bar_items, detected_at=detected)
         events = self._filter_by_strength(events, config.minimum_strength)
-        inserted_ids = await self.repository.persist_new_events(
+        inserted_records = await self.repository.persist_new_event_records(
             events,
             cooldown_minutes=config.cooldown_minutes,
         )
+        inserted_ids = [record["id"] for record in inserted_records]
+        for record in inserted_records:
+            event = record["event"]
+            try:
+                await self.notifier(
+                    NotificationCreate(
+                        user_id=config.user_id,
+                        type="alert",
+                        title=f"{config.symbol} 技术信号：{event.rule_code}",
+                        content=event.reason,
+                        link="/monitor-dashboard",
+                        source="watchlist_monitor",
+                        severity="warning" if event.direction.value == "bearish" else "info",
+                        metadata={
+                            "signal_id": record["id"],
+                            "symbol": config.symbol,
+                            "interval": event.interval.value,
+                            "direction": event.direction.value,
+                            "strength": event.strength.value,
+                            "price": event.current_price,
+                            "bar_time": event.bar_time.isoformat(),
+                        },
+                    )
+                )
+            except Exception:
+                logger.warning(
+                    "Watchlist signal notification failed",
+                    extra={
+                        "feature": "watchlist_monitor",
+                        "operation": "create_signal_notification",
+                        "user_id": config.user_id,
+                        "symbol": config.symbol,
+                        "signal_id": record["id"],
+                    },
+                    exc_info=True,
+                )
         if bar_items:
             try:
                 await self.publisher(

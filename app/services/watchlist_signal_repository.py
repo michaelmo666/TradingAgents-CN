@@ -64,10 +64,21 @@ class WatchlistSignalRepository:
         *,
         cooldown_minutes: int = 30,
     ) -> List[str]:
+        records = await self.persist_new_event_records(
+            events, cooldown_minutes=cooldown_minutes
+        )
+        return [record["id"] for record in records]
+
+    async def persist_new_event_records(
+        self,
+        events: List[SignalEvent],
+        *,
+        cooldown_minutes: int = 30,
+    ) -> List[dict]:
         if not events:
             return []
         await self.ensure_indexes()
-        inserted_ids: List[str] = []
+        inserted_records: List[dict] = []
         for event in events:
             if await self._exists(event):
                 continue
@@ -82,18 +93,18 @@ class WatchlistSignalRepository:
                 if "duplicate" in str(exc).lower() or "E11000" in str(exc):
                     continue
                 raise
-            inserted_ids.append(str(result.inserted_id))
-        if inserted_ids:
+            inserted_records.append({"id": str(result.inserted_id), "event": event})
+        if inserted_records:
             logger.info(
                 "Watchlist signal events persisted",
                 extra={
                     "feature": "watchlist_monitor",
                     "operation": "persist_signal_events",
-                    "result_count": len(inserted_ids),
+                    "result_count": len(inserted_records),
                     "input_count": len(events),
                 },
             )
-        return inserted_ids
+        return inserted_records
 
     async def _exists(self, event: SignalEvent) -> bool:
         existing = await self.collection().find_one(
