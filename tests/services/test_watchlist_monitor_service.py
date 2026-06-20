@@ -31,6 +31,14 @@ class _BarRepository:
         return len(self.bars)
 
 
+class _Publisher:
+    def __init__(self):
+        self.messages = []
+
+    async def __call__(self, user_id, payload):
+        self.messages.append((user_id, payload))
+
+
 def _bars(closes):
     start = datetime(2026, 6, 19, 9, 30)
     return [
@@ -50,10 +58,12 @@ def _bars(closes):
 def test_evaluate_and_persist_saves_rule_events_with_config_cooldown():
     async def _run():
         repository = _Repository()
+        publisher = _Publisher()
         service = WatchlistMonitorService(
             rule_engine=WatchlistSignalRuleEngine(),
             repository=repository,
             bar_repository=_BarRepository(),
+            publisher=publisher,
         )
         config = WatchlistMonitorConfig(
             user_id="user-1",
@@ -73,6 +83,8 @@ def test_evaluate_and_persist_saves_rule_events_with_config_cooldown():
         assert result["event_ids"] == ["event-1"]
         assert repository.cooldown_minutes == 45
         assert repository.events[0].rule_code == "price_high"
+        assert publisher.messages[0][0] == "user-1"
+        assert publisher.messages[0][1]["bar"]["close"] == 11.2
 
     asyncio.run(_run())
 
@@ -81,7 +93,9 @@ def test_evaluate_and_persist_filters_below_minimum_strength():
     async def _run():
         repository = _Repository()
         service = WatchlistMonitorService(
-            repository=repository, bar_repository=_BarRepository()
+            repository=repository,
+            bar_repository=_BarRepository(),
+            publisher=_Publisher(),
         )
         config = WatchlistMonitorConfig(
             user_id="user-1",

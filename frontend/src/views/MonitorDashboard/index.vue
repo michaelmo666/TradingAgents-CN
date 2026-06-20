@@ -84,7 +84,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { DataAnalysis, Refresh } from '@element-plus/icons-vue'
 import { use as echartsUse } from 'echarts/core'
@@ -104,6 +104,10 @@ const overview = ref<DashboardItem[]>([])
 const selected = ref<DashboardItem | null>(null)
 const snapshot = ref<SymbolSnapshot | null>(null)
 const interval = ref<MonitorInterval>('1m')
+let socket: WebSocket | null = null
+let reconnectTimer: number | null = null
+let snapshotRefreshTimer: number | null = null
+let reconnectAttempts = 0
 
 const bullishCount = computed(() => overview.value.filter(item => item.latest_signal?.direction === 'bullish').length)
 const bearishCount = computed(() => overview.value.filter(item => item.latest_signal?.direction === 'bearish').length)
@@ -194,6 +198,62 @@ async function refreshAll() {
   await loadSnapshot()
 }
 
+function websocketUrl(token: string) {
+  const configured = import.meta.env.VITE_API_BASE_URL || window.location.origin
+  const url = new URL(configured, window.location.origin)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.pathname = '/api/ws/notifications'
+  url.search = `token=${encodeURIComponent(token)}`
+  return url.toString()
+}
+
+function scheduleSnapshotRefresh() {
+  if (snapshotRefreshTimer) window.clearTimeout(snapshotRefreshTimer)
+  snapshotRefreshTimer = window.setTimeout(() => loadSnapshot(), 300)
+}
+
+function applyWatchlistUpdate(data: any) {
+  const item = overview.value.find(row => row.symbol === data.symbol)
+  if (item && data.bar) {
+    item.current_price = data.bar.close
+    item.quote_updated_at = data.bar.bar_time
+    if (data.events?.length) item.latest_signal = data.events[data.events.length - 1]
+  }
+  if (selected.value?.symbol === data.symbol && interval.value === data.interval) {
+    scheduleSnapshotRefresh()
+  }
+}
+
+function connectWebSocket() {
+  const token = localStorage.getItem('auth-token')
+  if (!token || socket?.readyState === WebSocket.OPEN) return
+  socket = new WebSocket(websocketUrl(token))
+  socket.onopen = () => { reconnectAttempts = 0 }
+  socket.onmessage = event => {
+    try {
+      const message = JSON.parse(event.data)
+      if (message.type === 'watchlist_update') applyWatchlistUpdate(message.data)
+      if (message.type === 'connected') refreshAll()
+    } catch (error) {
+      console.warn('无法解析日内监控 WebSocket 消息', error)
+    }
+  }
+  socket.onclose = () => {
+    socket = null
+    reconnectAttempts += 1
+    const delay = Math.min(30000, 1000 * 2 ** Math.min(reconnectAttempts, 5))
+    reconnectTimer = window.setTimeout(connectWebSocket, delay)
+  }
+  socket.onerror = () => socket?.close()
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    refreshAll()
+    connectWebSocket()
+  }
+}
+
 const formatPrice = (value: number | null) => value == null ? '-' : value.toFixed(2)
 const formatPercent = (value: number | null) => value == null ? '-' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
 const changeClass = (value: number | null) => value == null ? '' : value > 0 ? 'up' : value < 0 ? 'down' : ''
@@ -205,7 +265,21 @@ const formatTime = (value: string | null, short = false) => {
   return short ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : date.toLocaleString('zh-CN', { hour12: false })
 }
 
-onMounted(loadOverview)
+onMounted(() => {
+  loadOverview()
+  connectWebSocket()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  if (reconnectTimer) window.clearTimeout(reconnectTimer)
+  if (snapshotRefreshTimer) window.clearTimeout(snapshotRefreshTimer)
+  if (socket) {
+    socket.onclose = null
+    socket.close()
+  }
+})
 </script>
 
 <style scoped lang="scss">

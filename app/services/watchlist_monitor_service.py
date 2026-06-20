@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Iterable, List, Optional
+import logging
+from typing import Awaitable, Callable, Iterable, List, Optional
 
 from app.models.intraday_monitor import (
     IntradayBar,
@@ -28,6 +29,14 @@ _STRENGTH_RANK = {
     SignalStrength.STRONG: 3,
 }
 
+logger = logging.getLogger("webapi.watchlist_monitor")
+
+
+async def _publish_watchlist_update(user_id: str, payload: dict) -> None:
+    from app.routers.websocket_notifications import send_watchlist_update_via_websocket
+
+    await send_watchlist_update_via_websocket(user_id, payload)
+
 
 class WatchlistMonitorService:
     def __init__(
@@ -36,10 +45,12 @@ class WatchlistMonitorService:
         rule_engine: Optional[WatchlistSignalRuleEngine] = None,
         repository: Optional[WatchlistSignalRepository] = None,
         bar_repository: Optional[IntradayBarRepository] = None,
+        publisher: Optional[Callable[[str, dict], Awaitable[None]]] = None,
     ) -> None:
         self.rule_engine = rule_engine or WatchlistSignalRuleEngine()
         self.repository = repository or get_watchlist_signal_repository()
         self.bar_repository = bar_repository or get_intraday_bar_repository()
+        self.publisher = publisher or _publish_watchlist_update
 
     async def evaluate_and_persist(
         self,
@@ -57,6 +68,30 @@ class WatchlistMonitorService:
             events,
             cooldown_minutes=config.cooldown_minutes,
         )
+        if bar_items:
+            try:
+                await self.publisher(
+                    config.user_id,
+                    {
+                        "market": config.market,
+                        "symbol": config.symbol,
+                        "interval": bar_items[-1].interval.value,
+                        "bar": bar_items[-1].model_dump(mode="json"),
+                        "events": [event.model_dump(mode="json") for event in events],
+                        "persisted_event_ids": inserted_ids,
+                    },
+                )
+            except Exception:
+                logger.warning(
+                    "Watchlist WebSocket update failed",
+                    extra={
+                        "feature": "watchlist_monitor",
+                        "operation": "publish_watchlist_update",
+                        "user_id": config.user_id,
+                        "symbol": config.symbol,
+                    },
+                    exc_info=True,
+                )
         return {
             "evaluated_count": len(events),
             "persisted_count": len(inserted_ids),
