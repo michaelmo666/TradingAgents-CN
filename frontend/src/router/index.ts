@@ -115,6 +115,20 @@ const routes: RouteRecordRaw[] = [
     ]
   },
   {
+    path: '/monitor-dashboard',
+    name: 'MonitorDashboard',
+    component: () => import('@/layouts/BasicLayout.vue'),
+    meta: { title: '日内监控', icon: 'DataAnalysis', requiresAuth: true },
+    children: [
+      {
+        path: '',
+        name: 'MonitorDashboardHome',
+        component: () => import('@/views/MonitorDashboard/index.vue'),
+        meta: { title: '日内监控', requiresAuth: true }
+      }
+    ]
+  },
+  {
     path: '/learning',
     name: 'Learning',
     component: () => import('@/layouts/BasicLayout.vue'),
