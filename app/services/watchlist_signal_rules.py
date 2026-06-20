@@ -15,6 +15,45 @@ from app.models.intraday_monitor import (
 
 
 class WatchlistSignalRuleEngine:
+    def build_indicator_series(
+        self,
+        config: WatchlistMonitorConfig,
+        bars: Iterable[IntradayBar],
+    ) -> List[dict]:
+        """Return chart indicator series using the exact signal-rule algorithms."""
+        ordered = sorted(bars, key=lambda item: item.bar_time)
+        if not ordered:
+            return []
+        closes = [bar.close for bar in ordered]
+        ma_params = dict(config.rule_params.get("ma_cross") or {})
+        short_window = int(ma_params.get("short_window", 5))
+        long_window = int(ma_params.get("long_window", 10))
+        macd_params = dict(config.rule_params.get("macd_cross") or {})
+        fast = int(macd_params.get("fast", 12))
+        slow = int(macd_params.get("slow", 26))
+        signal = int(macd_params.get("signal", 9))
+        rsi_params = dict(config.rule_params.get("rsi_reversal") or {})
+        rsi_period = int(rsi_params.get("period", 14))
+
+        dif, dea = self._macd_lines(closes, fast=fast, slow=slow, signal=signal)
+        rsi = self._rsi_values(closes, period=rsi_period)
+        output = []
+        for index, bar in enumerate(ordered):
+            short_start = index - short_window + 1
+            long_start = index - long_window + 1
+            output.append({
+                "bar_time": bar.bar_time.isoformat(),
+                f"ma{short_window}": round(self._mean(closes[short_start:index + 1]), 6)
+                if short_start >= 0 else None,
+                f"ma{long_window}": round(self._mean(closes[long_start:index + 1]), 6)
+                if long_start >= 0 else None,
+                "macd_dif": round(dif[index], 6),
+                "macd_dea": round(dea[index], 6),
+                "macd_hist": round(dif[index] - dea[index], 6),
+                "rsi": round(rsi[index], 6),
+            })
+        return output
+
     def evaluate(
         self,
         config: WatchlistMonitorConfig,

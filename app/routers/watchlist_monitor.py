@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,6 +18,10 @@ from app.routers.auth_db import get_current_user
 from app.services.watchlist_monitor_config_repository import (
     WatchlistMonitorConfigRepository,
     get_watchlist_monitor_config_repository,
+)
+from app.services.watchlist_dashboard_service import (
+    WatchlistDashboardService,
+    get_watchlist_dashboard_service,
 )
 
 router = APIRouter(prefix="/watchlist-monitor", tags=["watchlist-monitor"])
@@ -102,3 +107,37 @@ async def disable_monitor_config(
     if not disabled:
         raise HTTPException(status_code=404, detail="Monitor config not found")
     return ok({"symbol": symbol, "monitor_enabled": False}, "Monitor config disabled")
+
+
+@router.get("/dashboard")
+async def get_monitor_dashboard(
+    current_user: dict = Depends(get_current_user),
+    service: WatchlistDashboardService = Depends(get_watchlist_dashboard_service),
+):
+    return ok(await service.overview(user_id=current_user["id"]))
+
+
+@router.get("/dashboard/{symbol}")
+async def get_monitor_symbol_snapshot(
+    symbol: str,
+    market: str = Query("CN"),
+    interval: IntradayInterval = Query(IntradayInterval.ONE_MINUTE),
+    start_at: Optional[datetime] = Query(None),
+    end_at: Optional[datetime] = Query(None),
+    limit: int = Query(500, ge=1, le=2000),
+    current_user: dict = Depends(get_current_user),
+    service: WatchlistDashboardService = Depends(get_watchlist_dashboard_service),
+):
+    try:
+        snapshot = await service.symbol_snapshot(
+            user_id=current_user["id"],
+            symbol=symbol,
+            market=market,
+            interval=interval,
+            start_at=start_at,
+            end_at=end_at,
+            limit=limit,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return ok(snapshot)

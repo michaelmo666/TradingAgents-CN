@@ -42,6 +42,16 @@ class _Repository:
         return kwargs["symbol"] == "000001"
 
 
+class _DashboardService:
+    async def overview(self, **kwargs):
+        return {"items": [{"symbol": "000001"}], "total": 1, "user_id": kwargs["user_id"]}
+
+    async def symbol_snapshot(self, **kwargs):
+        if kwargs["symbol"] == "missing":
+            raise LookupError("Monitor config not found")
+        return {"bars": [], "indicators": [], "signals": [], "symbol": kwargs["symbol"]}
+
+
 def _user():
     return {"id": "user-1", "is_admin": False}
 
@@ -107,6 +117,35 @@ def test_disable_monitor_config_returns_404_when_missing():
                 market="CN",
                 current_user=_user(),
                 repository=_Repository(),
+            )
+        assert exc_info.value.status_code == 404
+
+    asyncio.run(_run())
+
+
+def test_dashboard_overview_uses_current_user():
+    async def _run():
+        response = await watchlist_monitor.get_monitor_dashboard(
+            current_user=_user(), service=_DashboardService()
+        )
+        assert response["data"]["total"] == 1
+        assert response["data"]["user_id"] == "user-1"
+
+    asyncio.run(_run())
+
+
+def test_dashboard_symbol_snapshot_maps_missing_config_to_404():
+    async def _run():
+        with pytest.raises(HTTPException) as exc_info:
+            await watchlist_monitor.get_monitor_symbol_snapshot(
+                "missing",
+                market="CN",
+                interval=IntradayInterval.ONE_MINUTE,
+                start_at=None,
+                end_at=None,
+                limit=500,
+                current_user=_user(),
+                service=_DashboardService(),
             )
         assert exc_info.value.status_code == 404
 

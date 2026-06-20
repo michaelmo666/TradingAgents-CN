@@ -127,6 +127,45 @@ class WatchlistSignalRepository:
         document["dedupe_key"] = event.dedupe_key
         return document
 
+    async def list_events(
+        self,
+        *,
+        user_id: str,
+        symbol: Optional[str] = None,
+        market: Optional[str] = None,
+        limit: int = 100,
+    ) -> List[dict]:
+        query: dict[str, Any] = {"user_id": user_id}
+        if symbol:
+            query["symbol"] = symbol
+        if market:
+            query["market"] = market
+        cursor = self.collection().find(query).sort("detected_at", -1).limit(limit)
+        documents = await cursor.to_list(length=limit)
+        return [self._normalize(document) for document in documents]
+
+    async def latest_events_by_symbol(
+        self, *, user_id: str, symbols: List[str]
+    ) -> dict[str, dict]:
+        if not symbols:
+            return {}
+        pipeline = [
+            {"$match": {"user_id": user_id, "symbol": {"$in": symbols}}},
+            {"$sort": {"detected_at": -1}},
+            {"$group": {"_id": "$symbol", "event": {"$first": "$$ROOT"}}},
+        ]
+        rows = await self.collection().aggregate(pipeline).to_list(length=len(symbols))
+        return {str(row["_id"]): self._normalize(row["event"]) for row in rows}
+
+    def _normalize(self, document: dict) -> dict:
+        item = dict(document)
+        if "_id" in item:
+            item["id"] = str(item.pop("_id"))
+        for key in ("bar_time", "detected_at"):
+            if hasattr(item.get(key), "isoformat"):
+                item[key] = item[key].isoformat()
+        return item
+
 
 _watchlist_signal_repository: Optional[WatchlistSignalRepository] = None
 
