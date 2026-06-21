@@ -5,6 +5,7 @@
 # 使用 Debian Bookworm (稳定版) 而不是 Trixie (测试版)
 FROM python:3.10-slim-bookworm
 
+
 # 获取构建架构信息
 ARG TARGETARCH
 
@@ -21,12 +22,17 @@ WORKDIR /app
 # - wkhtmltopdf: 从官方下载（用于 PDF 生成）
 # - 中文字体: 用于 PDF 中文显示
 RUN mkdir -p /app/logs /app/data /app/config && \
-    # 配置 apt 重试和超时
-    echo 'Acquire::Retries "3";' > /etc/apt/apt.conf.d/80-retries && \
-    echo 'Acquire::http::Timeout "30";' >> /etc/apt/apt.conf.d/80-retries && \
-    echo 'Acquire::https::Timeout "30";' >> /etc/apt/apt.conf.d/80-retries && \
-    # 更新软件源，允许失败后继续
-    (apt-get update || apt-get update || apt-get update) && \
+    # 替换中科大debian源 bookworm
+    echo "deb http://mirrors.ustc.edu.cn/debian bookworm main contrib non-free non-free-firmware" > /etc/apt/sources.list && \
+    echo "deb http://mirrors.ustc.edu.cn/debian bookworm-updates main contrib non-free non-free-firmware" >> /etc/apt/sources.list && \
+    echo "deb http://mirrors.ustc.edu.cn/debian-security bookworm-security main contrib non-free non-free-firmware" >> /etc/apt/sources.list && \
+    # apt超时重试配置
+    echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries && \
+    echo 'Acquire::http::Timeout "60";' >> /etc/apt/apt.conf.d/80-retries && \
+    echo 'Acquire::https::Timeout "60";' >> /etc/apt/apt.conf.d/80-retries && \
+    # 更新源
+    apt-get update && \
+    # 基础依赖安装
     apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -34,7 +40,7 @@ RUN mkdir -p /app/logs /app/data /app/config && \
         fonts-noto-cjk \
         wget \
         xvfb && \
-    # 根据架构设置变量
+    # 判断架构
     if [ "$TARGETARCH" = "arm64" ]; then \
         PANDOC_ARCH="arm64"; \
         WKHTMLTOPDF_ARCH="arm64"; \
@@ -42,16 +48,17 @@ RUN mkdir -p /app/logs /app/data /app/config && \
         PANDOC_ARCH="amd64"; \
         WKHTMLTOPDF_ARCH="amd64"; \
     fi && \
-    # 下载并安装 pandoc
-    wget -q https://github.com/jgm/pandoc/releases/download/3.8.2.1/pandoc-3.8.2.1-1-${PANDOC_ARCH}.deb && \
-    dpkg -i pandoc-3.8.2.1-1-${PANDOC_ARCH}.deb && \
-    rm pandoc-3.8.2.1-1-${PANDOC_ARCH}.deb && \
-    # 下载并安装 wkhtmltopdf
-    wget -q https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3/wkhtmltox_0.12.6.1-3.bookworm_${WKHTMLTOPDF_ARCH}.deb && \
-    apt-get install -y --no-install-recommends \
-        ./wkhtmltox_0.12.6.1-3.bookworm_${WKHTMLTOPDF_ARCH}.deb && \
-    rm wkhtmltox_0.12.6.1-3.bookworm_${WKHTMLTOPDF_ARCH}.deb && \
-    # 更新字体缓存
+    # pandoc ghproxy加速下载（正确代理前缀）
+    PANDOC_URL="https://mirror.ghproxy.com/https://github.com/jgm/pandoc/releases/download/3.8.2.1/pandoc-3.8.2.1-1-${PANDOC_ARCH}.deb" && \
+    wget --retry-connrefused --waitretry=3 --tries=5 "$PANDOC_URL" -O pandoc.deb && \
+    dpkg -i pandoc.deb || apt-get -fy install && \
+    rm pandoc.deb && \
+    # wkhtmltopdf ghproxy加速下载
+    WK_URL="https://mirror.ghproxy.com/https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3/wkhtmltox_0.12.6.1-3.bookworm_${WKHTMLTOPDF_ARCH}.deb" && \
+    wget --retry-connrefused --waitretry=3 --tries=5 "$WK_URL" -O wk.deb && \
+    apt-get install -y --no-install-recommends ./wk.deb || apt-get -fy install && \
+    rm wk.deb && \
+    # 刷新字体缓存、清理缓存
     fc-cache -fv && \
     rm -rf /var/lib/apt/lists/*
 
